@@ -1,0 +1,2202 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GF 高雄鳳山店 班表與 AI 自動排班系統</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Firebase Compat SDK for zero-build Realtime Database sync -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Noto Sans TC', 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #f4f6f9;
+      color: #1e293b;
+    }
+    /* Custom scrollbar for table */
+    .schedule-scroll::-webkit-scrollbar {
+      height: 8px;
+      width: 8px;
+    }
+    .schedule-scroll::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 4px;
+    }
+    .schedule-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+    .schedule-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    /* Sticky columns */
+    .sticky-col-left {
+      position: sticky;
+      left: 0;
+      z-index: 10;
+      box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.06);
+    }
+    thead .sticky-col-left {
+      z-index: 20;
+    }
+    .shift-cell {
+      transition: transform 0.1s ease, box-shadow 0.1s ease;
+    }
+    .shift-cell:hover {
+      transform: scale(1.06);
+      z-index: 5;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+    }
+    /* Shift badge styles (high-contrast: red/white leaves, white/black FT, deep saturated PT) */
+    .badge-A { background-color: #ffffff; color: #0f172a; border: 1.5px solid #475569; }
+    .badge-M { background-color: #ffffff; color: #0f172a; border: 1.5px solid #94a3b8; }
+    .badge-N { background-color: #ffffff; color: #0f172a; border: 1.5px solid #64748b; }
+    .badge-M1 { background-color: #0f766e; color: #ffffff; border: 1px solid #0d9488; }
+    .badge-M2 { background-color: #15803d; color: #ffffff; border: 1px solid #16a34a; }
+    .badge-N1 { background-color: #6d28d9; color: #ffffff; border: 1px solid #7c3aed; }
+    .badge-N2 { background-color: #9d174d; color: #ffffff; border: 1px solid #be185d; }
+    .badge-OFF { background-color: #dc2626; color: #ffffff; border: 1px solid #b91c1c; }
+    .badge-LREQ { background-color: #991b1b; color: #ffffff; border: 1.5px solid #7f1d1d; }
+    .badge-Y { background-color: #d97706; color: #ffffff; border: 1px solid #b45309; }
+
+    /* Print styling */
+    @media print {
+      body { background: #fff !important; }
+      .no-print { display: none !important; }
+      .schedule-card { box-shadow: none !important; border: 1px solid #cbd5e1 !important; }
+      .schedule-scroll { overflow: visible !important; }
+      table { font-size: 9px !important; }
+      th, td { padding: 2px 3px !important; }
+      .sticky-col-left { position: static !important; box-shadow: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-sm">
+          <i data-lucide="calendar-check-2" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 id="storeTitle" class="text-lg font-bold text-slate-900 tracking-tight cursor-pointer hover:text-blue-600 transition" title="點擊修改班表標題">GF 高雄鳳山店 班表</h1>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">AI 自動排班</span>
+            <button id="cloudStatusBadge" type="button" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 transition" title="點擊設定 Firebase 即時雲端同步">
+              <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+              <span id="cloudStatusText">本機模式</span>
+            </button>
+          </div>
+          <p class="text-xs text-slate-500">正職 (A / M / N) 與工讀生 (M1 / M2 / N1 / N2) 一目了然排班表</p>
+        </div>
+      </div>
+
+      <!-- Month Navigator & Main Actions -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center bg-slate-100 rounded-lg p-1 border border-slate-200">
+          <button id="prevMonthBtn" class="p-1.5 rounded-md hover:bg-white hover:shadow-sm text-slate-600 transition" title="上個月">
+            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+          </button>
+          <span id="currentMonthLabel" class="px-3 text-sm font-semibold text-slate-800 min-w-[106px] text-center">2026 年 12 月</span>
+          <button id="nextMonthBtn" class="p-1.5 rounded-md hover:bg-white hover:shadow-sm text-slate-600 transition" title="下個月">
+            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <button id="modeToggleBtn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-800 text-sm font-semibold transition">
+          <i id="modeToggleIcon" data-lucide="eye" class="w-4 h-4"></i>
+          <span id="modeToggleText">員工檢視（切換管理員）</span>
+        </button>
+
+        <button id="openCloudBtn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium transition" title="雲端即時同步與密碼設定">
+          <i data-lucide="cloud" class="w-4 h-4 text-blue-600"></i>
+          <span class="hidden sm:inline">雲端設定</span>
+        </button>
+
+        <button id="aiScheduleBtn" class="admin-only hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-sm font-semibold shadow-sm transition active:scale-[0.98]">
+          <i data-lucide="sparkles" class="w-4 h-4"></i>
+          AI 自動排班
+        </button>
+
+        <button id="openStaffBtn" class="admin-only hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium transition">
+          <i data-lucide="users" class="w-4 h-4"></i>
+          人員管理
+        </button>
+
+        <button id="openSettingsBtn" class="admin-only hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium transition" title="班別時間與規則">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">班別設定</span>
+        </button>
+
+        <button id="exportCsvBtn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium transition" title="匯出 CSV">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span class="hidden md:inline">匯出</span>
+        </button>
+
+        <button id="printBtn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium transition" title="列印班表">
+          <i data-lucide="printer" class="w-4 h-4"></i>
+          <span class="hidden md:inline">列印</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5 flex-1">
+
+    <!-- Shift Legend Bar (Easy to understand) -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="info" class="w-4 h-4 text-blue-600"></i>
+          <h2 class="text-sm font-bold text-slate-800">班別代碼說明（點擊任意格子即可修改或鎖定）</h2>
+        </div>
+        <div class="admin-only hidden flex items-center gap-2 text-xs text-slate-500 no-print">
+          <button id="clearUnlockedBtn" class="text-rose-600 hover:text-rose-700 hover:underline font-medium">清空未鎖定班別</button>
+          <span>|</span>
+          <button id="resetDemoBtn" class="text-slate-600 hover:text-slate-800 hover:underline font-medium">恢復預設範例</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <!-- Full-time shifts -->
+        <div class="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/80 flex flex-wrap items-center gap-2">
+          <span class="text-xs font-bold text-slate-600 px-1.5">正職班別：</span>
+          <div id="legendFullTime" class="flex flex-wrap gap-1.5"></div>
+        </div>
+        <!-- Part-time shifts -->
+        <div class="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/80 flex flex-wrap items-center gap-2">
+          <span class="text-xs font-bold text-slate-600 px-1.5">工讀班別：</span>
+          <div id="legendPartTime" class="flex flex-wrap gap-1.5"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Summary Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 no-print">
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500">本月總出勤人次</p>
+          <p id="kpiTotalShifts" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p id="kpiTotalShiftsSub" class="text-[11px] text-slate-500 mt-0.5">正職 0 / 工讀 0</p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+          <i data-lucide="calendar-days" class="w-5 h-5"></i>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500">正職平均休假天數</p>
+          <p id="kpiAvgOff" class="text-2xl font-bold text-emerald-700 mt-1">0 天</p>
+          <p id="kpiAvgOffSub" class="text-[11px] text-slate-500 mt-0.5">目標每月 8 天</p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+          <i data-lucide="palmtree" class="w-5 h-5"></i>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500">工讀生預估總時數</p>
+          <p id="kpiPtHours" class="text-2xl font-bold text-purple-700 mt-1">0 hr</p>
+          <p id="kpiPtHoursSub" class="text-[11px] text-slate-500 mt-0.5">依各班別設定計算</p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+          <i data-lucide="clock" class="w-5 h-5"></i>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500">人力缺口 / 注意提醒</p>
+          <p id="kpiAlerts" class="text-2xl font-bold text-slate-900 mt-1">0 項</p>
+          <p id="kpiAlertsSub" class="text-[11px] text-slate-500 mt-0.5">檢查早晚班銜接與連上</p>
+        </div>
+        <div id="kpiAlertIconWrap" class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+          <i data-lucide="shield-check" class="w-5 h-5"></i>
+        </div>
+      </div>
+    </section>
+
+    <!-- View Tabs & Quick Filter -->
+    <div class="flex flex-wrap items-center justify-between gap-3 no-print">
+      <div class="inline-flex bg-slate-200/70 p-1 rounded-xl border border-slate-200">
+        <button data-filter="all" class="filter-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition">全部人員</button>
+        <button data-filter="FT" class="filter-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition">僅看正職 (A/M/N)</button>
+        <button data-filter="PT" class="filter-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition">僅看工讀 (M1/M2/N1/N2)</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="quickLReqToggleBtn" type="button" class="admin-only hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition" title="開啟後，點任一格子直接切換為 L! 指休（免開選單、免鎖定）">
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-bold badge-LREQ">L!</span>
+          <span id="quickLReqText">快速指休：關</span>
+        </button>
+        <label for="personalStaffSelect" class="text-xs font-medium text-slate-600 whitespace-nowrap">只看個人：</label>
+        <select id="personalStaffSelect" class="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:ring-2 focus:ring-blue-500 outline-none">
+          <option value="">顯示全部員工</option>
+        </select>
+      </div>
+      <div class="flex items-center gap-3 text-xs text-slate-600">
+        <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-100 border border-amber-300 inline-block"></span> 六日</span>
+        <span class="inline-flex items-center gap-1"><i data-lucide="lock" class="w-3 h-3 text-slate-500"></i> 已鎖定（AI 不會覆蓋）</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span> 警示（連上>6天或N接M）</span>
+      </div>
+    </div>
+
+    <!-- Schedule Table Card -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden schedule-card">
+      <div class="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
+        <span id="printTitle" class="text-sm font-bold text-slate-800">2026 年 12 月 門市排班表</span>
+        <span id="aiStatusHint" class="text-xs text-slate-500">目前為員工檢視模式（僅供查看，點右上角切換管理員可編輯）</span>
+      </div>
+      <div class="overflow-x-auto schedule-scroll">
+        <table id="scheduleTable" class="w-full border-collapse text-center">
+          <!-- Rendered by JS -->
+        </table>
+      </div>
+    </section>
+
+    <!-- 8-Week Flexible Working Hours Compliance Panel -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm no-print">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="scale" class="w-4 h-4 text-indigo-600"></i>
+          <h3 class="text-sm font-bold text-slate-800">八週變形工時合規檢核（勞基法）</h3>
+          <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">單週≤48H｜8週≤320H｜7日內必有1例假</span>
+        </div>
+        <span id="flex8StatusBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">檢核正常</span>
+      </div>
+      <div id="flex8SummaryGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+        <!-- Populated by JS -->
+      </div>
+      <p class="text-[11px] text-slate-500 mt-2.5">說明：正職 <code>M / N</code> 計入正常工時 8H；<code>A</code> 班計 8H 正常工時 ＋ 2H 延長工時（加班）；若連續 8 週跨月有排班紀錄，系統會自動加總檢核。</p>
+    </section>
+
+    <!-- Bottom Analytics & Alerts Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4 no-print">
+      <!-- Chart Card -->
+      <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800">員工班別公平性分佈圖</h3>
+            <p class="text-xs text-slate-500">一眼檢查每位員工的各班別天數是否平均</p>
+          </div>
+        </div>
+        <div class="relative h-64">
+          <canvas id="fairnessChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Warnings & Notes Card -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center gap-2">
+            <i data-lucide="bell-ring" class="w-4 h-4 text-amber-600"></i>
+            <h3 class="text-sm font-bold text-slate-800">AI 排班健檢與提醒</h3>
+          </div>
+          <span id="healthBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">健康</span>
+        </div>
+        <div id="alertsList" class="space-y-2 overflow-y-auto max-h-60 pr-1 flex-1 text-xs">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Floating Shift Picker Popover -->
+  <div id="shiftPopover" class="fixed z-50 hidden bg-white rounded-xl shadow-xl border border-slate-200 p-3 w-56">
+    <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
+      <div>
+        <div id="popoverStaffName" class="text-xs font-bold text-slate-800"></div>
+        <div id="popoverDateLabel" class="text-[11px] text-slate-500"></div>
+      </div>
+      <button id="closePopoverBtn" class="text-slate-400 hover:text-slate-600 p-0.5 rounded">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div id="popoverOptions" class="grid grid-cols-2 gap-1.5 mb-2.5"></div>
+    <button id="popoverLockBtn" class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+      <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+      <span id="popoverLockText">鎖定此格（AI 不覆蓋）</span>
+    </button>
+  </div>
+
+  <!-- AI Auto-Schedule Modal -->
+  <div id="aiModal" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-4 bg-gradient-to-r from-indigo-600 to-blue-600 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-5 h-5"></i>
+          <h3 class="font-bold text-base">AI 自動排班設定</h3>
+        </div>
+        <button id="closeAiModalBtn" class="text-white/80 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-sm">
+        <p class="text-xs text-slate-600 bg-indigo-50 border border-indigo-100 rounded-xl p-3">
+          AI 會自動依<strong>「早／中／晚在場人數（含正職＋工讀生）」</strong>排班，並<strong>自動保留所有指休（L!）、特休（Y）及已鎖定 (🔒) 的格子</strong>，盡量公平分配早晚班與假日休假。
+        </p>
+
+        <!-- Period-based coverage rules -->
+        <div class="space-y-2.5">
+          <h4 class="font-bold text-xs uppercase tracking-wider text-slate-500">早／中／晚在場人數目標（含正職＋工讀生）</h4>
+          <div class="grid grid-cols-3 gap-3">
+            <label class="block">
+              <span class="text-xs font-medium text-slate-700">平日至少 (人)</span>
+              <input id="aiWeekdayMin" type="number" min="1" max="10" value="3" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm" />
+            </label>
+            <label class="block">
+              <span class="text-xs font-medium text-amber-700">假日至少 (人)</span>
+              <input id="aiWeekendMin" type="number" min="1" max="10" value="3" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm" />
+            </label>
+            <label class="block">
+              <span class="text-xs font-medium text-emerald-700">假日理想目標 (人)</span>
+              <input id="aiWeekendTarget" type="number" min="1" max="10" value="4" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm" />
+            </label>
+          </div>
+          <p class="text-[11px] text-slate-500">
+            時段認定：<strong>早班</strong>＝A+M+M1+M2、<strong>中/下午</strong>＝A+M+N+M1、<strong>晚班</strong>＝A+N+N1+N2
+          </p>
+        </div>
+
+        <!-- Leave & streak rules -->
+        <div class="space-y-2.5 pt-2 border-t border-slate-100">
+          <h4 class="font-bold text-xs uppercase tracking-wider text-slate-500">休假與工時保護規則</h4>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block">
+              <span class="text-xs font-medium text-slate-700">正職每月目標休假 (天)</span>
+              <input id="aiTargetOff" type="number" min="0" max="20" value="10" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm" />
+            </label>
+            <label class="block">
+              <span class="text-xs font-medium text-slate-700">最多連續上班 (天)</span>
+              <input id="aiMaxStreak" type="number" min="3" max="10" value="6" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Smart toggles -->
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+          <label class="flex items-center gap-2.5 cursor-pointer">
+            <input id="aiAvoidNtoM" type="checkbox" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
+            <span class="text-xs text-slate-700 font-medium">避免正職前一天上晚班 (N)，隔天接早班 (M / A)</span>
+          </label>
+          <label class="flex items-center gap-2.5 cursor-pointer">
+            <input id="aiKeepLocked" type="checkbox" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
+            <span class="text-xs text-slate-700 font-medium">保留指休 (L!)、特休 (Y) 與已鎖定 (🔒) 的班別</span>
+          </label>
+          <label class="flex items-center gap-2.5 cursor-pointer">
+            <input id="aiFlex8Week" type="checkbox" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
+            <span class="text-xs text-slate-700 font-medium">啟用八週變形工時檢核（單週正常工時≤48H、每7日至少1休）</span>
+          </label>
+          <label class="flex items-center gap-2.5 cursor-pointer">
+            <input id="aiWeekendPrefer4" type="checkbox" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
+            <span class="text-xs text-slate-700 font-medium">假日人力足夠時，優先補滿至「假日理想目標」人數</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+        <button id="cancelAiModalBtn" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-200/70 transition">取消</button>
+        <button id="runAiScheduleBtn" class="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition">
+          <i data-lucide="wand-2" class="w-4 h-4"></i>
+          開始自動排班
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Staff Management Modal -->
+  <div id="staffModal" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2">
+          <i data-lucide="users" class="w-5 h-5 text-blue-600"></i>
+          <h3 class="font-bold text-base text-slate-800">人員管理（正職 / 工讀生）</h3>
+        </div>
+        <button id="closeStaffModalBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+        <!-- Add staff form -->
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-end gap-2.5">
+          <label class="flex-1 min-w-[120px]">
+            <span class="text-xs font-medium text-slate-600">姓名 / 暱稱</span>
+            <input id="newStaffName" type="text" placeholder="例如：王小明" class="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+          </label>
+          <label class="w-32">
+            <span class="text-xs font-medium text-slate-600">身分</span>
+            <select id="newStaffRole" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+              <option value="FT">正職 (A/M/N)</option>
+              <option value="PT">工讀 (M1/M2/N1/N2)</option>
+            </select>
+          </label>
+          <label class="w-36">
+            <span class="text-xs font-medium text-slate-600">排班偏好</span>
+            <select id="newStaffPref" class="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+              <option value="any">皆可</option>
+              <option value="morning">偏好早班 (M/M1/M2)</option>
+              <option value="evening">偏好晚班 (N/N1/N2)</option>
+              <option value="weekend">僅限假日</option>
+              <option value="weekday">僅限平日</option>
+            </select>
+          </label>
+          <button id="addStaffBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition h-[34px]">
+            新增人員
+          </button>
+        </div>
+
+        <!-- Staff list -->
+        <div id="staffListContainer" class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden"></div>
+      </div>
+
+      <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button id="doneStaffModalBtn" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shift Definitions Modal -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sliders-horizontal" class="w-5 h-5 text-blue-600"></i>
+          <h3 class="font-bold text-base text-slate-800">班別時間與工時設定</h3>
+        </div>
+        <button id="closeSettingsModalBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-3 max-h-[70vh] overflow-y-auto" id="shiftSettingsForm"></div>
+      <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+        <button id="cancelSettingsBtn" class="px-4 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-200/70">取消</button>
+        <button id="saveSettingsBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-page Confirmation Modal -->
+  <div id="confirmModal" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-5 space-y-4">
+      <h3 id="confirmTitle" class="font-bold text-base text-slate-900">確認操作</h3>
+      <p id="confirmMessage" class="text-sm text-slate-600"></p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="confirmCancelBtn" class="px-4 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100">取消</button>
+        <button id="confirmOkBtn" class="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold">確定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Login Modal -->
+  <div id="adminLoginModal" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full overflow-hidden">
+      <div class="px-5 py-4 bg-gradient-to-r from-slate-800 to-slate-700 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="shield-check" class="w-5 h-5 text-amber-400"></i>
+          <h3 class="font-bold text-base">切換至管理員模式</h3>
+        </div>
+        <button id="closeAdminLoginBtn" class="text-white/80 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="adminLoginForm" class="p-5 space-y-4">
+        <p class="text-xs text-slate-600">輸入管理員密碼後，即可編輯班別、鎖定預排休假、新增人員及使用 AI 自動排班，並同步更新至雲端。</p>
+        <div>
+          <label for="adminPinInput" class="block text-xs font-semibold text-slate-700 mb-1">管理員密碼</label>
+          <input id="adminPinInput" type="password" autocomplete="current-password" placeholder="請輸入管理員密碼" class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+          <p id="adminDefaultHint" class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2 hidden">💡 目前使用預設密碼 <strong>1234</strong>，登入後建議到「雲端設定」修改為專屬密碼。</p>
+          <p id="adminLoginError" class="text-xs text-rose-600 mt-1.5 hidden">密碼不正確，請再試一次。</p>
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" id="cancelAdminLoginBtn" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100">取消</button>
+          <button type="submit" class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition">登入管理員</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Cloud Sync & Security Modal -->
+  <div id="cloudModal" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-4 bg-gradient-to-r from-blue-600 to-cyan-600 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="cloud" class="w-5 h-5"></i>
+          <h3 class="font-bold text-base">Firebase 即時雲端同步與密碼設定</h3>
+        </div>
+        <button id="closeCloudModalBtn" class="text-white/80 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-sm">
+        <div id="cloudInfoBanner" class="text-xs rounded-xl p-3 border bg-slate-50 border-slate-200 text-slate-700">
+          目前狀態：<strong id="cloudModalStatus">本機模式（資料僅存於此瀏覽器）</strong>
+        </div>
+
+        <div class="space-y-2">
+          <label class="block text-xs font-bold text-slate-700">1. 貼上 Firebase 設定（JSON 格式）</label>
+          <textarea id="firebaseConfigInput" rows="6" placeholder='{
+  "apiKey": "AIzaSy...",
+  "authDomain": "your-app.firebaseapp.com",
+  "databaseURL": "https://your-app-default-rtdb.asia-southeast1.firebasedatabase.app",
+  "projectId": "your-app",
+  "appId": "1:123456:web:abcdef"
+}' class="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-[11px] focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+          <p class="text-[11px] text-slate-500">也可以直接把這段設定寫進 HTML 原始碼的 <code>DEFAULT_FIREBASE_CONFIG</code>，這樣所有員工打開網址就不用自己貼上。</p>
+        </div>
+
+        <div class="space-y-1">
+          <label for="cloudPathInput" class="block text-xs font-bold text-slate-700">2. 雲端資料庫路徑（多店共用時可區分名稱）</label>
+          <input id="cloudPathInput" type="text" value="gf_fengshan_schedule" placeholder="例如：fengshan_store" class="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button id="connectCloudBtn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition">
+            <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+            儲存並連線雲端
+          </button>
+          <button id="pushCloudNowBtn" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
+            <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i>
+            強制上傳本機班表覆蓋雲端
+          </button>
+          <button id="disconnectCloudBtn" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 text-xs font-semibold transition">
+            中斷連線（回本機模式）
+          </button>
+        </div>
+
+        <div id="adminPinChangeSection" class="pt-3 border-t border-slate-200 space-y-2 hidden">
+          <label for="newAdminPinInput" class="block text-xs font-bold text-slate-700">3. 修改管理員密碼（需管理員登入）</label>
+          <div class="flex gap-2">
+            <input id="newAdminPinInput" type="password" placeholder="輸入新密碼（至少 4 碼）" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
+            <button id="saveAdminPinBtn" type="button" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition">更新密碼</button>
+          </div>
+        </div>
+      </div>
+      <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button id="doneCloudModalBtn" class="px-4 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-sm font-medium transition">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 pointer-events-none no-print"></div>
+
+  <script>
+    const STORAGE_KEY = 'smart_store_schedule_gf_v2';
+    const CLOUD_CONFIG_KEY = 'smart_store_firebase_cfg_v1';
+    const CLOUD_PATH_KEY = 'smart_store_firebase_path_v1';
+    const ADMIN_SESSION_KEY = 'smart_store_admin_session_v1';
+
+    // 若要上架到 Vercel 讓所有員工直接連線，請將您的 Firebase 設定貼在下方大括號內：
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBCA9GFIWvxFUfFVreRylMQWPcHFkGfb_Q",
+      authDomain: "gf-ai-16f80.firebaseapp.com",
+      databaseURL: "https://gf-ai-16f80-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "gf-ai-16f80",
+      storageBucket: "gf-ai-16f80.firebasestorage.app",
+      messagingSenderId: "948210631274",
+      appId: "1:948210631274:web:6d9067cb52901e5144c013"
+    };
+    const DEFAULT_CLOUD_PATH = 'gf_fengshan_schedule';
+    const CLIENT_ID = 'client_' + Math.random().toString(36).slice(2, 10);
+
+    let firebaseApp = null;
+    let firebaseDb = null;
+    let firebaseRef = null;
+    let isCloudConnected = false;
+    let isRemoteApplying = false;
+    let isAdmin = false;
+    let personalFilterId = '';
+    let quickLReqMode = false;
+
+    const DEFAULT_SHIFTS = {
+      A:   { code: 'A',   name: '全天班',   time: '10:45–21:45', hours: 10,  role: 'FT', badgeClass: 'badge-A',  color: '#f97316' },
+      M:   { code: 'M',   name: '早班',     time: '10:45–19:45', hours: 8,   role: 'FT', badgeClass: 'badge-M',  color: '#0ea5e9' },
+      N:   { code: 'N',   name: '晚班',     time: '12:45–21:45', hours: 8,   role: 'FT', badgeClass: 'badge-N',  color: '#6366f1' },
+      M1:  { code: 'M1',  name: '早工讀1',  time: '10:45–16:45', hours: 6,   role: 'PT', badgeClass: 'badge-M1', color: '#14b8a6' },
+      M2:  { code: 'M2',  name: '早工讀2',  time: '10:45–12:45', hours: 2,   role: 'PT', badgeClass: 'badge-M2', color: '#22c55e' },
+      N1:  { code: 'N1',  name: '晚工讀1',  time: '17:45–21:45', hours: 4,   role: 'PT', badgeClass: 'badge-N1', color: '#a855f7' },
+      N2:  { code: 'N2',  name: '晚工讀2',  time: '19:15–21:45', hours: 2.5, role: 'PT', badgeClass: 'badge-N2', color: '#f43f5e' },
+      OFF: { code: 'L',   name: '休假',     time: '休息',        hours: 0,   role: 'ALL', badgeClass: 'badge-OFF', color: '#cbd5e1' },
+      'L!': { code: 'L!', name: '指休',     time: '指定休假',    hours: 0,   role: 'ALL', badgeClass: 'badge-LREQ', color: '#fb7185' },
+      Y:   { code: 'Y',   name: '特休',     time: '年度特休',    hours: 0,   role: 'ALL', badgeClass: 'badge-Y', color: '#facc15' }
+    };
+
+    function isOffCode(code) {
+      return code === 'OFF' || code === 'L!' || code === 'Y';
+    }
+
+    function isProtectedLeave(code) {
+      return code === 'L!' || code === 'Y';
+    }
+
+    const DEFAULT_STAFF = [
+      { id: 's1', name: '林珈儀', role: 'FT', pref: 'any' },
+      { id: 's2', name: '李承霖', role: 'FT', pref: 'any' },
+      { id: 's3', name: '鍾季勲', role: 'FT', pref: 'any' },
+      { id: 's4', name: '張彥民', role: 'FT', pref: 'any' },
+      { id: 's5', name: '郭星宏', role: 'FT', pref: 'any' },
+      { id: 'p1', name: '陳佳暄', role: 'PT', pref: 'morning' },
+      { id: 'p2', name: '陳貞穎', role: 'PT', pref: 'evening' },
+      { id: 'p3', name: '劉玳瑄 (Logi)', role: 'PT', pref: 'any' }
+    ];
+
+    const DEFAULT_RULES = {
+      weekdayMin: 3,
+      weekendMin: 3,
+      weekendTarget: 4,
+      targetOff: 10,
+      maxStreak: 6,
+      avoidNtoM: true,
+      keepLocked: true,
+      weekendPrefer4: true,
+      flex8Week: true
+    };
+
+    const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六'];
+    const PREF_LABELS = {
+      any: '皆可',
+      morning: '偏好早班',
+      evening: '偏好晚班',
+      weekend: '僅限假日',
+      weekday: '僅限平日'
+    };
+
+    let state = {
+      title: 'GF 高雄鳳山店 班表',
+      year: 2026,
+      month: 12, // 1-12
+      filter: 'all',
+      shifts: structuredClone(DEFAULT_SHIFTS),
+      staff: structuredClone(DEFAULT_STAFF),
+      rules: { ...DEFAULT_RULES },
+      adminPin: '1234',
+      // schedules["2026-12"][staffId][day] = { code: 'M', locked: false }
+      schedules: {},
+      updatedAt: 0,
+      updatedBy: ''
+    };
+
+    let activePopoverCell = null; // { staffId, day }
+    let fairnessChartInstance = null;
+    let confirmCallback = null;
+
+    function monthKey(y = state.year, m = state.month) {
+      return `${y}-${String(m).padStart(2, '0')}`;
+    }
+
+    function daysInMonth(y = state.year, m = state.month) {
+      return new Date(y, m, 0).getDate();
+    }
+
+    function isWeekend(y, m, d) {
+      const dow = new Date(y, m - 1, d).getDay();
+      return dow === 0 || dow === 6;
+    }
+
+    function saveState(skipCloudPush = false) {
+      state.updatedAt = Date.now();
+      state.updatedBy = CLIENT_ID;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        // Ignore storage errors in restricted environments
+      }
+      if (!skipCloudPush && isCloudConnected && firebaseRef && !isRemoteApplying) {
+        if (!isAdmin) return;
+        const payload = {
+          title: state.title,
+          year: state.year,
+          month: state.month,
+          shifts: state.shifts,
+          staff: state.staff,
+          rules: state.rules,
+          adminPin: state.adminPin || '1234',
+          schedules: state.schedules,
+          updatedAt: state.updatedAt,
+          updatedBy: CLIENT_ID
+        };
+        firebaseRef.set(payload).catch(err => {
+          console.error('Firebase sync error:', err);
+          updateCloudUI('error');
+          showToast('雲端同步失敗，已先暫存於本機', 'warning');
+        });
+      }
+    }
+
+    function getActiveFirebaseConfig() {
+      if (DEFAULT_FIREBASE_CONFIG && DEFAULT_FIREBASE_CONFIG.databaseURL) {
+        return DEFAULT_FIREBASE_CONFIG;
+      }
+      try {
+        const raw = localStorage.getItem(CLOUD_CONFIG_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return null;
+    }
+
+    function getActiveCloudPath() {
+      try {
+        return (localStorage.getItem(CLOUD_PATH_KEY) || DEFAULT_CLOUD_PATH).trim() || DEFAULT_CLOUD_PATH;
+      } catch (e) {
+        return DEFAULT_CLOUD_PATH;
+      }
+    }
+
+    function updateCloudUI(status) {
+      const dot = document.getElementById('cloudStatusDot');
+      const txt = document.getElementById('cloudStatusText');
+      const modalStatus = document.getElementById('cloudModalStatus');
+      const pushBtn = document.getElementById('pushCloudNowBtn');
+      const discBtn = document.getElementById('disconnectCloudBtn');
+      const banner = document.getElementById('cloudInfoBanner');
+
+      if (status === 'connected') {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+        txt.textContent = '雲端即時同步中';
+        modalStatus.textContent = `已連線至 Firebase（路徑：${getActiveCloudPath()}）`;
+        banner.className = 'text-xs rounded-xl p-3 border bg-emerald-50 border-emerald-200 text-emerald-800';
+        pushBtn.classList.toggle('hidden', !isAdmin);
+        discBtn.classList.remove('hidden');
+      } else if (status === 'connecting') {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+        txt.textContent = '雲端連線中...';
+        modalStatus.textContent = '正在連線 Firebase...';
+        banner.className = 'text-xs rounded-xl p-3 border bg-amber-50 border-amber-200 text-amber-800';
+        pushBtn.classList.add('hidden');
+        discBtn.classList.remove('hidden');
+      } else if (status === 'error') {
+        dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+        txt.textContent = '雲端離線快取';
+        modalStatus.textContent = '連線發生錯誤，請檢查設定或資料庫權限規則';
+        banner.className = 'text-xs rounded-xl p-3 border bg-rose-50 border-rose-200 text-rose-800';
+        pushBtn.classList.add('hidden');
+        discBtn.classList.remove('hidden');
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        txt.textContent = '本機模式';
+        modalStatus.textContent = '本機模式（資料僅存於此瀏覽器）';
+        banner.className = 'text-xs rounded-xl p-3 border bg-slate-50 border-slate-200 text-slate-700';
+        pushBtn.classList.add('hidden');
+        discBtn.classList.add('hidden');
+      }
+    }
+
+    function initFirebaseSync(config, pathName, pushLocalIfEmpty = false) {
+      if (typeof firebase === 'undefined') {
+        updateCloudUI('error');
+        showToast('無法載入 Firebase SDK，請確認網路連線', 'error');
+        return;
+      }
+      if (!config || !config.databaseURL || !config.apiKey) {
+        updateCloudUI('local');
+        return;
+      }
+
+      try {
+        if (firebaseRef) {
+          firebaseRef.off();
+        }
+        updateCloudUI('connecting');
+        if (!firebaseApp) {
+          firebaseApp = firebase.apps.length ? firebase.apps[0] : firebase.initializeApp(config);
+        }
+        firebaseDb = firebase.database();
+        const safePath = (pathName || DEFAULT_CLOUD_PATH).replace(/[.#$\[\]]/g, '_');
+        firebaseRef = firebaseDb.ref(safePath);
+
+        firebaseRef.on('value', (snapshot) => {
+          isCloudConnected = true;
+          updateCloudUI('connected');
+          const data = snapshot.val();
+          if (!data) {
+            if (pushLocalIfEmpty && isAdmin) {
+              saveState(false);
+              showToast('雲端尚無資料，已自動上傳目前班表', 'success');
+            }
+            return;
+          }
+          if (data.updatedBy === CLIENT_ID) return;
+
+          isRemoteApplying = true;
+          state = {
+            ...state,
+            title: data.title || state.title,
+            shifts: { ...structuredClone(DEFAULT_SHIFTS), ...(data.shifts || {}) },
+            staff: Array.isArray(data.staff) ? data.staff : state.staff,
+            rules: { ...DEFAULT_RULES, ...(data.rules || {}) },
+            adminPin: data.adminPin || state.adminPin || '1234',
+            schedules: data.schedules || {},
+            updatedAt: data.updatedAt || Date.now(),
+            updatedBy: data.updatedBy || ''
+          };
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          } catch (e) {}
+          renderAll();
+          isRemoteApplying = false;
+          showToast('班表已即時同步更新', 'info');
+        }, (err) => {
+          console.error('Firebase read error:', err);
+          isCloudConnected = false;
+          updateCloudUI('error');
+          showToast('讀取雲端資料失敗，請檢查 Firebase 規則', 'error');
+        });
+      } catch (e) {
+        console.error(e);
+        isCloudConnected = false;
+        updateCloudUI('error');
+        showToast('Firebase 設定格式有誤', 'error');
+      }
+    }
+
+    function updateRoleUI() {
+      document.querySelectorAll('.admin-only').forEach(el => {
+        el.classList.toggle('hidden', !isAdmin);
+      });
+      const modeBtn = document.getElementById('modeToggleBtn');
+      const modeText = document.getElementById('modeToggleText');
+      const modeIcon = document.getElementById('modeToggleIcon');
+      const hint = document.getElementById('aiStatusHint');
+      const pinSec = document.getElementById('adminPinChangeSection');
+
+      if (isAdmin) {
+        modeBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-emerald-800 text-sm font-semibold transition';
+        modeText.textContent = '管理員模式（點此登出）';
+        modeIcon.setAttribute('data-lucide', 'shield-check');
+        hint.textContent = '提示：點擊任一日期格子即可切換班別或鎖定';
+        pinSec.classList.remove('hidden');
+      } else {
+        modeBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-800 text-sm font-semibold transition';
+        modeText.textContent = '員工檢視（切換管理員）';
+        modeIcon.setAttribute('data-lucide', 'eye');
+        hint.textContent = '目前為員工檢視模式（僅供查看，點右上角切換管理員可編輯）';
+        pinSec.classList.add('hidden');
+      }
+      if (isCloudConnected) updateCloudUI('connected');
+      lucide.createIcons();
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.staff && parsed.shifts) {
+            state = {
+              ...state,
+              ...parsed,
+              shifts: { ...structuredClone(DEFAULT_SHIFTS), ...parsed.shifts },
+              rules: { ...DEFAULT_RULES, ...(parsed.rules || {}) },
+              schedules: parsed.schedules || {}
+            };
+            return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function ensureMonthData() {
+      const mk = monthKey();
+      if (!state.schedules[mk]) {
+        state.schedules[mk] = {};
+      }
+      state.staff.forEach(st => {
+        if (!state.schedules[mk][st.id]) {
+          state.schedules[mk][st.id] = {};
+        }
+      });
+    }
+
+    function getCell(staffId, day) {
+      ensureMonthData();
+      const rec = state.schedules[monthKey()][staffId][day];
+      if (!rec) return { code: 'OFF', locked: false };
+      return rec;
+    }
+
+    function setCell(staffId, day, code, locked = false) {
+      ensureMonthData();
+      state.schedules[monthKey()][staffId][day] = { code, locked };
+    }
+
+    function showToast(msg, type = 'success') {
+      const container = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const colors = {
+        success: 'bg-emerald-600 text-white',
+        info: 'bg-slate-800 text-white',
+        warning: 'bg-amber-600 text-white',
+        error: 'bg-rose-600 text-white'
+      };
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      el.innerHTML = `<span>${msg}</span>`;
+      container.appendChild(el);
+      requestAnimationFrame(() => {
+        el.classList.remove('translate-y-2', 'opacity-0');
+      });
+      setTimeout(() => {
+        el.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => el.remove(), 300);
+      }, 2800);
+    }
+
+    function openConfirm(title, msg, onOk) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmMessage').textContent = msg;
+      confirmCallback = onOk;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+
+    // --- AI Auto Scheduling Engine ---
+    function getPeriodCounts(day) {
+      const c = countDayShifts(day);
+      return {
+        morning: (c.A || 0) + (c.M || 0) + (c.M1 || 0) + (c.M2 || 0),
+        mid:     (c.A || 0) + (c.M || 0) + (c.N || 0) + (c.M1 || 0),
+        evening: (c.A || 0) + (c.N || 0) + (c.N1 || 0) + (c.N2 || 0),
+        raw: c
+      };
+    }
+
+    function runAutoSchedule(rules, silent = false) {
+      state.rules = { ...DEFAULT_RULES, ...rules };
+      ensureMonthData();
+      const mk = monthKey();
+      const totalDays = daysInMonth();
+
+      // Clear unlocked cells; ALWAYS protect L! (指休) and Y (特休) when keepLocked is enabled
+      state.staff.forEach(st => {
+        for (let d = 1; d <= totalDays; d++) {
+          const cur = state.schedules[mk][st.id][d];
+          if (state.rules.keepLocked && cur && (cur.locked || isProtectedLeave(cur.code))) continue;
+          state.schedules[mk][st.id][d] = { code: 'OFF', locked: false };
+        }
+      });
+
+      const ftStaff = state.staff.filter(s => s.role === 'FT');
+      const ptStaff = state.staff.filter(s => s.role === 'PT');
+
+      const workDays = {};
+      const shiftCounts = {};
+      const weekendWork = {};
+      state.staff.forEach(s => {
+        workDays[s.id] = 0;
+        shiftCounts[s.id] = { A: 0, M: 0, N: 0, M1: 0, M2: 0, N1: 0, N2: 0 };
+        weekendWork[s.id] = 0;
+      });
+
+      // Pre-count protected/locked work shifts
+      state.staff.forEach(s => {
+        for (let d = 1; d <= totalDays; d++) {
+          const c = getCell(s.id, d);
+          if (!isOffCode(c.code)) {
+            workDays[s.id]++;
+            if (shiftCounts[s.id][c.code] !== undefined) shiftCounts[s.id][c.code]++;
+            if (isWeekend(state.year, state.month, d)) weekendWork[s.id]++;
+          }
+        }
+      });
+
+      const maxWorkTargetFT = Math.max(0, totalDays - (Number(state.rules.targetOff) || 10));
+
+      function getCurrentStreakBefore(staffId, day) {
+        let count = 0;
+        for (let d = day - 1; d >= 1; d--) {
+          if (!isOffCode(getCell(staffId, d).code)) count++;
+          else break;
+        }
+        return count;
+      }
+
+      function pickCandidate(candidates, desiredShift, day, isFT, allowOverTarget = false) {
+        const wk = isWeekend(state.year, state.month, day);
+        const avail = candidates.filter(s => {
+          const cell = getCell(s.id, day);
+          if (cell.locked || isProtectedLeave(cell.code) || cell.code !== 'OFF') return false;
+          if (s.pref === 'weekend' && !wk) return false;
+          if (s.pref === 'weekday' && wk) return false;
+          return true;
+        });
+        if (avail.length === 0) return null;
+
+        const scored = avail.map(s => {
+          let score = 0;
+          const stStreak = getCurrentStreakBefore(s.id, day);
+          const prevCode = day > 1 ? getCell(s.id, day - 1).code : 'OFF';
+
+          // Strong safety & rest penalties
+          if (stStreak >= state.rules.maxStreak) score += 600;
+          if (isFT && !allowOverTarget && workDays[s.id] >= maxWorkTargetFT) score += 260;
+          if (state.rules.avoidNtoM && prevCode === 'N' && (desiredShift === 'M' || desiredShift === 'A')) score += 450;
+          if (state.rules.avoidNtoM && (prevCode === 'N1' || prevCode === 'N2') && (desiredShift === 'M1' || desiredShift === 'M2')) score += 120;
+
+          // Preference bonuses
+          if (s.pref === 'morning' && (desiredShift === 'M' || desiredShift === 'M1' || desiredShift === 'M2')) score -= 18;
+          if (s.pref === 'evening' && (desiredShift === 'N' || desiredShift === 'N1' || desiredShift === 'N2')) score -= 18;
+          if (s.pref === 'morning' && (desiredShift === 'N' || desiredShift === 'N1' || desiredShift === 'N2')) score += 15;
+          if (s.pref === 'evening' && (desiredShift === 'M' || desiredShift === 'M1' || desiredShift === 'M2')) score += 15;
+
+          // Fairness balancing
+          score += workDays[s.id] * 4;
+          score += (shiftCounts[s.id][desiredShift] || 0) * 6;
+          if (wk) score += weekendWork[s.id] * 5;
+          score += stStreak * 3;
+          score += Math.random() * 2;
+          return { staff: s, score };
+        });
+
+        scored.sort((a, b) => a.score - b.score);
+        // Never force > maxStreak during optional weekend 4th-person bonus
+        if (allowOverTarget === false && getCurrentStreakBefore(scored[0].staff.id, day) >= state.rules.maxStreak && scored[0].score >= 600) {
+          return scored[0].staff;
+        }
+        return scored[0].staff;
+      }
+
+      function assignStaff(picked, code, day) {
+        if (!picked) return false;
+        setCell(picked.id, day, code, false);
+        workDays[picked.id]++;
+        if (shiftCounts[picked.id][code] !== undefined) shiftCounts[picked.id][code]++;
+        if (isWeekend(state.year, state.month, day)) weekendWork[picked.id]++;
+        return true;
+      }
+
+      for (let d = 1; d <= totalDays; d++) {
+        const wk = isWeekend(state.year, state.month, d);
+        const minTarget = Number(wk ? state.rules.weekendMin : state.rules.weekdayMin) || 3;
+        const goalTarget = wk && state.rules.weekendPrefer4
+          ? Math.max(minTarget, Number(state.rules.weekendTarget) || 4)
+          : minTarget;
+
+        // 1) Guarantee at least 1 FT closing (N/A) and 1 FT opening (M/A)
+        let p = getPeriodCounts(d);
+        if ((p.raw.N || 0) + (p.raw.A || 0) < 1) {
+          assignStaff(pickCandidate(ftStaff, 'N', d, true), 'N', d);
+        }
+        p = getPeriodCounts(d);
+        if ((p.raw.M || 0) + (p.raw.A || 0) < 1) {
+          assignStaff(pickCandidate(ftStaff, 'M', d, true), 'M', d);
+        }
+
+        // 2) Fill Morning, Evening, Mid periods up to minTarget (include both FT and PT)
+        for (let guard = 0; guard < 12; guard++) {
+          p = getPeriodCounts(d);
+          if (p.morning >= minTarget && p.mid >= minTarget && p.evening >= minTarget) break;
+
+          if (p.morning < minTarget) {
+            const ftPick = pickCandidate(ftStaff, 'M', d, true);
+            const ptPick = pickCandidate(ptStaff, 'M1', d, false);
+            if (ftPick && (!ptPick || workDays[ftPick.id] < maxWorkTargetFT)) {
+              assignStaff(ftPick, 'M', d);
+            } else if (ptPick) {
+              assignStaff(ptPick, 'M1', d);
+            } else if (ftPick) {
+              assignStaff(ftPick, 'M', d);
+            } else break;
+          } else if (p.evening < minTarget) {
+            const ftPick = pickCandidate(ftStaff, 'N', d, true);
+            const ptPick = pickCandidate(ptStaff, 'N1', d, false);
+            if (ftPick && (!ptPick || workDays[ftPick.id] < maxWorkTargetFT)) {
+              assignStaff(ftPick, 'N', d);
+            } else if (ptPick) {
+              assignStaff(ptPick, 'N1', d);
+            } else if (ftPick) {
+              assignStaff(ftPick, 'N', d);
+            } else break;
+          } else if (p.mid < minTarget) {
+            const ftPick = pickCandidate(ftStaff, 'M', d, true);
+            const ptPick = pickCandidate(ptStaff, 'M1', d, false);
+            if (ftPick) assignStaff(ftPick, 'M', d);
+            else if (ptPick) assignStaff(ptPick, 'M1', d);
+            else break;
+          }
+        }
+
+        // 3) Weekend bonus: try to reach goalTarget (4 people) without violating maxStreak or targetOff harshly
+        if (wk && state.rules.weekendPrefer4 && goalTarget > minTarget) {
+          for (let guard = 0; guard < 6; guard++) {
+            p = getPeriodCounts(d);
+            if (p.morning >= goalTarget && p.mid >= goalTarget && p.evening >= goalTarget) break;
+            if (p.morning < goalTarget) {
+              const cand = pickCandidate(ptStaff, 'M1', d, false) || pickCandidate(ftStaff, 'M', d, true);
+              if (!cand || getCurrentStreakBefore(cand.id, d) >= state.rules.maxStreak) break;
+              assignStaff(cand, cand.role === 'FT' ? 'M' : 'M1', d);
+            } else if (p.evening < goalTarget) {
+              const cand = pickCandidate(ptStaff, 'N1', d, false) || pickCandidate(ftStaff, 'N', d, true);
+              if (!cand || getCurrentStreakBefore(cand.id, d) >= state.rules.maxStreak) break;
+              assignStaff(cand, cand.role === 'FT' ? 'N' : 'N1', d);
+            } else break;
+          }
+        }
+      }
+
+      saveState();
+      renderAll();
+      if (!silent) {
+        showToast('已完成 AI 自動排班（已保留指休 L! 與特休 Y）', 'success');
+      }
+    }
+
+    // --- Validation & Warnings ---
+    function analyzeSchedule() {
+      const totalDays = daysInMonth();
+      const alerts = [];
+      const cellWarnings = {}; // `${staffId}_${day}` -> string[]
+
+      function addWarn(sid, day, msg) {
+        const key = `${sid}_${day}`;
+        if (!cellWarnings[key]) cellWarnings[key] = [];
+        cellWarnings[key].push(msg);
+      }
+
+      // Check per-staff rules
+      state.staff.forEach(st => {
+        let streak = 0;
+        for (let d = 1; d <= totalDays; d++) {
+          const code = getCell(st.id, d).code;
+          if (!isOffCode(code)) {
+            streak++;
+            if (streak > state.rules.maxStreak) {
+              addWarn(st.id, d, `連續上班第 ${streak} 天（超過 ${state.rules.maxStreak} 天）`);
+              alerts.push({ type: 'warn', text: `${state.month}/${d} ${st.name} 連續上班第 ${streak} 天` });
+            }
+          } else {
+            streak = 0;
+          }
+
+          if (d > 1) {
+            const prev = getCell(st.id, d - 1).code;
+            if (prev === 'N' && (code === 'M' || code === 'A')) {
+              addWarn(st.id, d, '前一天晚班 (N) 隔天接早/全天班');
+              alerts.push({ type: 'danger', text: `${state.month}/${d} ${st.name} 晚班(N)接${code}` });
+            }
+          }
+        }
+      });
+
+      // Check 8-week flexible working hours rules for full-time staff
+      if (state.rules.flex8Week !== false) {
+        state.staff.filter(s => s.role === 'FT').forEach(st => {
+          const fs = computeFlex8Stats(st);
+          if (fs.weekOver48) {
+            alerts.push({
+              type: 'danger',
+              text: `[八週變形] ${st.name} 單週正常工時 ${fs.maxWeekNormal}H 超過 48H 上限`
+            });
+          }
+          if (fs.flex8Over320) {
+            alerts.push({
+              type: 'danger',
+              text: `[八週變形] ${st.name} 8週累計正常工時 ${fs.twoMonthNormal}H 超過 320H`
+            });
+          }
+          if (fs.flex8OffShort) {
+            alerts.push({
+              type: 'warn',
+              text: `[八週變形] ${st.name} 8週累計休假 ${fs.twoMonthOff} 天（不足 16 天）`
+            });
+          }
+        });
+      }
+
+      // Check daily period coverage (早/中/晚, FT + PT combined)
+      let shortageCount = 0;
+      for (let d = 1; d <= totalDays; d++) {
+        const wk = isWeekend(state.year, state.month, d);
+        const minReq = Number(wk ? state.rules.weekendMin : state.rules.weekdayMin) || 3;
+        const p = getPeriodCounts(d);
+        const checks = [
+          { label: '早班', val: p.morning },
+          { label: '中班', val: p.mid },
+          { label: '晚班', val: p.evening }
+        ];
+        checks.forEach(ch => {
+          if (ch.val < minReq) {
+            shortageCount++;
+            alerts.push({
+              type: 'shortage',
+              text: `${state.month}/${d}${wk ? '(假)' : ''} ${ch.label}人力不足（至少 ${minReq} 人，實排 ${ch.val} 人）`
+            });
+          }
+        });
+      }
+
+      return { alerts, cellWarnings, shortageCount };
+    }
+
+    function countDayShifts(day) {
+      const counts = { A: 0, M: 0, N: 0, M1: 0, M2: 0, N1: 0, N2: 0, OFF: 0, 'L!': 0, Y: 0 };
+      state.staff.forEach(s => {
+        const code = getCell(s.id, day).code;
+        if (counts[code] !== undefined) counts[code]++;
+      });
+      return counts;
+    }
+
+    // --- Rendering ---
+    function renderLegends() {
+      const ftEl = document.getElementById('legendFullTime');
+      const ptEl = document.getElementById('legendPartTime');
+      ftEl.innerHTML = '';
+      ptEl.innerHTML = '';
+
+      ['A', 'M', 'N', 'OFF', 'L!', 'Y'].forEach(k => {
+        const s = state.shifts[k];
+        ftEl.innerHTML += `
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <span class="font-bold px-1.5 py-0.5 rounded ${s.badgeClass}">${s.code}</span>
+            <span class="font-medium text-slate-700">${s.name}</span>
+            <span class="text-slate-400 text-[11px]">${s.time}</span>
+          </div>
+        `;
+      });
+
+      ['M1', 'M2', 'N1', 'N2', 'OFF', 'L!', 'Y'].forEach(k => {
+        const s = state.shifts[k];
+        ptEl.innerHTML += `
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <span class="font-bold px-1.5 py-0.5 rounded ${s.badgeClass}">${s.code}</span>
+            <span class="font-medium text-slate-700">${s.name}</span>
+            <span class="text-slate-400 text-[11px]">${s.time}</span>
+          </div>
+        `;
+      });
+    }
+
+    function renderTable(analysis) {
+      const totalDays = daysInMonth();
+      const table = document.getElementById('scheduleTable');
+
+      const filteredStaff = state.staff.filter(s => {
+        if (personalFilterId) return s.id === personalFilterId;
+        if (state.filter === 'all') return true;
+        return s.role === state.filter;
+      });
+
+      let thead = `<thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">`;
+      thead += `<th class="sticky-col-left bg-slate-50 px-3 py-2 text-left min-w-[140px] border-r border-slate-200">員工 / 身分</th>`;
+      for (let d = 1; d <= totalDays; d++) {
+        const dow = new Date(state.year, state.month - 1, d).getDay();
+        const wk = dow === 0 || dow === 6;
+        thead += `<th class="min-w-[40px] px-1 py-2 border-r border-slate-100 ${wk ? 'bg-amber-50/90 text-amber-800' : ''}">
+          <div class="leading-tight font-bold">${d}</div>
+          <div class="text-[10px] font-medium ${wk ? 'text-amber-700' : 'text-slate-400'}">${WEEKDAY_NAMES[dow]}</div>
+        </th>`;
+      }
+      thead += `<th class="min-w-[54px] px-2 py-2 bg-slate-100/80 border-l border-slate-200">上班</th>`;
+      thead += `<th class="min-w-[48px] px-2 py-2 bg-slate-100/80">休假</th>`;
+      thead += `<th class="min-w-[60px] px-2 py-2 bg-slate-100/80">工時</th>`;
+      thead += `</tr></thead>`;
+
+      let tbody = `<tbody class="divide-y divide-slate-100 text-xs">`;
+
+      // Render group separator if showing all
+      let lastRole = null;
+      filteredStaff.forEach(st => {
+        if (state.filter === 'all' && lastRole && lastRole !== st.role) {
+          tbody += `<tr class="bg-slate-100/70"><td colspan="${totalDays + 4}" class="text-left px-3 py-1 text-[11px] font-bold text-slate-500">工讀生區塊（M1 / M2 / N1 / N2）</td></tr>`;
+        } else if (state.filter === 'all' && !lastRole && st.role === 'FT') {
+          tbody += `<tr class="bg-slate-100/70"><td colspan="${totalDays + 4}" class="text-left px-3 py-1 text-[11px] font-bold text-slate-500">正職人員區塊（A / M / N）</td></tr>`;
+        }
+        lastRole = st.role;
+
+        let workCount = 0;
+        let offCount = 0;
+        let hoursSum = 0;
+
+        tbody += `<tr class="hover:bg-blue-50/20 transition-colors">`;
+        const roleBadge = st.role === 'FT'
+          ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700">正職</span>`
+          : `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700">工讀</span>`;
+
+        tbody += `<td class="sticky-col-left bg-white px-3 py-2 text-left border-r border-slate-200 whitespace-nowrap">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-slate-800">${escapeHtml(st.name)}</span>
+            ${roleBadge}
+          </div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${PREF_LABELS[st.pref] || '皆可'}</div>
+        </td>`;
+
+        for (let d = 1; d <= totalDays; d++) {
+          const wk = isWeekend(state.year, state.month, d);
+          const cell = getCell(st.id, d);
+          const shiftDef = state.shifts[cell.code] || state.shifts.OFF;
+          const warnKey = `${st.id}_${d}`;
+          const warns = analysis.cellWarnings[warnKey];
+
+          if (isOffCode(cell.code)) {
+            offCount++;
+          } else {
+            workCount++;
+            hoursSum += Number(shiftDef.hours) || 0;
+          }
+
+          const warnTitle = warns ? warns.join('；') : '';
+          tbody += `<td class="p-1 border-r border-slate-100 ${wk ? 'bg-amber-50/40' : ''}">
+            <button
+              data-staff="${st.id}"
+              data-day="${d}"
+              title="${shiftDef.name} (${shiftDef.time})${cell.locked ? ' [已鎖定]' : ''}${warnTitle ? ' ⚠ ' + warnTitle : ''}"
+              class="shift-cell relative w-full h-8 rounded-md text-[11px] font-bold flex items-center justify-center ${shiftDef.badgeClass}"
+            >
+              ${shiftDef.code}
+              ${cell.locked ? `<span class="absolute -top-1 -left-1 w-3.5 h-3.5 bg-slate-700 text-white rounded-full flex items-center justify-center" style="font-size:8px;">🔒</span>` : ''}
+              ${warns ? `<span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 border border-white rounded-full"></span>` : ''}
+            </button>
+          </td>`;
+        }
+
+        tbody += `<td class="px-2 py-2 font-bold text-slate-800 bg-slate-50/80 border-l border-slate-200">${workCount}</td>`;
+        tbody += `<td class="px-2 py-2 font-medium text-emerald-700 bg-slate-50/80">${offCount}</td>`;
+        tbody += `<td class="px-2 py-2 font-semibold text-indigo-700 bg-slate-50/80">${hoursSum}</td>`;
+        tbody += `</tr>`;
+      });
+
+      // Summary footer rows: Period headcount check (早/中/晚, FT+PT)
+      const wkMin = Number(state.rules.weekdayMin) || 3;
+      const weMin = Number(state.rules.weekendMin) || 3;
+      const weGoal = Number(state.rules.weekendTarget) || 4;
+      tbody += `<tr class="bg-indigo-50/80 border-t-2 border-indigo-200"><td colspan="${totalDays + 4}" class="text-left px-3 py-1 text-[11px] font-bold text-indigo-800">每日早／中／晚在場人數檢核（含正職＋工讀｜平日≥${wkMin}、假日≥${weMin} 理想${weGoal}）</td></tr>`;
+
+      const periods = [
+        { key: 'morning', label: '早班在場', desc: 'A+M+M1+M2' },
+        { key: 'mid',     label: '中班在場', desc: 'A+M+N+M1' },
+        { key: 'evening', label: '晚班在場', desc: 'A+N+N1+N2' }
+      ];
+      periods.forEach(pr => {
+        tbody += `<tr class="bg-white text-[11px]">`;
+        tbody += `<td class="sticky-col-left bg-white px-3 py-1.5 text-left border-r border-slate-200 font-bold text-slate-700 flex items-center justify-between">
+          <span>${pr.label}</span>
+          <span class="text-[9px] font-normal text-slate-400">${pr.desc}</span>
+        </td>`;
+        for (let d = 1; d <= totalDays; d++) {
+          const wk = isWeekend(state.year, state.month, d);
+          const c = getPeriodCounts(d)[pr.key];
+          const minReq = wk ? weMin : wkMin;
+          const cls = c < minReq
+            ? 'bg-rose-100 text-rose-700 font-bold'
+            : (wk && c >= weGoal ? 'bg-emerald-100 text-emerald-800 font-bold' : (wk ? 'bg-amber-50 text-amber-800 font-semibold' : 'text-emerald-700 font-semibold'));
+          tbody += `<td class="py-1 border-r border-slate-100 ${cls}">${c}</td>`;
+        }
+        tbody += `<td colspan="3" class="bg-slate-50 border-l border-slate-200 text-slate-400 text-[10px]">—</td>`;
+        tbody += `</tr>`;
+      });
+
+      // Individual shift code breakdown
+      const checkCodes = ['A', 'M', 'N', 'M1', 'M2', 'N1', 'N2'];
+      tbody += `<tr class="bg-slate-100 border-t border-slate-200"><td colspan="${totalDays + 4}" class="text-left px-3 py-1 text-[10px] font-bold text-slate-500">各班別明細人數</td></tr>`;
+      checkCodes.forEach(code => {
+        const sDef = state.shifts[code];
+        tbody += `<tr class="bg-slate-50/50 text-[10px]">`;
+        tbody += `<td class="sticky-col-left bg-slate-50 px-3 py-0.5 text-left border-r border-slate-200 font-semibold text-slate-500">
+          <span class="px-1 py-0.5 rounded font-bold mr-1 ${sDef.badgeClass}">${code}</span>${sDef.name}
+        </td>`;
+        for (let d = 1; d <= totalDays; d++) {
+          const c = countDayShifts(d)[code] || 0;
+          tbody += `<td class="py-0.5 border-r border-slate-100 ${c > 0 ? 'text-slate-700 font-semibold' : 'text-slate-300'}">${c}</td>`;
+        }
+        tbody += `<td colspan="3" class="bg-slate-50 border-l border-slate-200 text-slate-400">—</td>`;
+        tbody += `</tr>`;
+      });
+
+      tbody += `</tbody>`;
+      table.innerHTML = thead + tbody;
+
+      // Attach click handlers to shift cells
+      table.querySelectorAll('.shift-cell').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openShiftPopover(btn, btn.dataset.staff, Number(btn.dataset.day));
+        });
+      });
+    }
+
+    function renderKPIs(analysis) {
+      const totalDays = daysInMonth();
+      let ftShifts = 0, ptShifts = 0, ftOffSum = 0, ftCount = 0, ptHours = 0;
+
+      state.staff.forEach(s => {
+        let off = 0;
+        for (let d = 1; d <= totalDays; d++) {
+          const code = getCell(s.id, d).code;
+          if (isOffCode(code)) {
+            off++;
+          } else {
+            if (s.role === 'FT') ftShifts++;
+            else {
+              ptShifts++;
+              ptHours += Number(state.shifts[code]?.hours || 0);
+            }
+          }
+        }
+        if (s.role === 'FT') {
+          ftOffSum += off;
+          ftCount++;
+        }
+      });
+
+      document.getElementById('kpiTotalShifts').textContent = ftShifts + ptShifts;
+      document.getElementById('kpiTotalShiftsSub').textContent = `正職 ${ftShifts} 班 / 工讀 ${ptShifts} 班`;
+
+      const avgOff = ftCount ? (ftOffSum / ftCount).toFixed(1) : '0';
+      document.getElementById('kpiAvgOff').textContent = `${avgOff} 天`;
+      document.getElementById('kpiAvgOffSub').textContent = `目標每月 ${state.rules.targetOff} 天`;
+
+      document.getElementById('kpiPtHours').textContent = `${ptHours} hr`;
+      document.getElementById('kpiAlerts').textContent = `${analysis.alerts.length} 項`;
+      document.getElementById('kpiAlerts').className = `text-2xl font-bold mt-1 ${analysis.alerts.length > 0 ? 'text-rose-600' : 'text-emerald-700'}`;
+
+      const iconWrap = document.getElementById('kpiAlertIconWrap');
+      iconWrap.className = analysis.alerts.length > 0
+        ? 'w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center'
+        : 'w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center';
+
+      // Alerts list
+      const alertsList = document.getElementById('alertsList');
+      const healthBadge = document.getElementById('healthBadge');
+      if (analysis.alerts.length === 0) {
+        healthBadge.textContent = '完美排班';
+        healthBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+        alertsList.innerHTML = `<div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-800 flex items-center gap-2">
+          <span>✅ 目前本月人力皆達標，且無連續超時或晚接早警示！</span>
+        </div>`;
+      } else {
+        healthBadge.textContent = `需注意 ${analysis.alerts.length}`;
+        healthBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200';
+        const showList = analysis.alerts.slice(0, 25);
+        alertsList.innerHTML = showList.map(a => {
+          const style = a.type === 'danger'
+            ? 'bg-rose-50 border-rose-200 text-rose-800'
+            : (a.type === 'shortage' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-orange-50 border-orange-200 text-orange-800');
+          const icon = a.type === 'danger' ? '⛔' : (a.type === 'shortage' ? '⚠️' : '🕒');
+          return `<div class="px-2.5 py-1.5 rounded-lg border ${style}">${icon} ${escapeHtml(a.text)}</div>`;
+        }).join('');
+        if (analysis.alerts.length > 25) {
+          alertsList.innerHTML += `<div class="text-center text-slate-400 py-1">...尚有 ${analysis.alerts.length - 25} 項提醒</div>`;
+        }
+      }
+    }
+
+    function renderChart() {
+      const ctx = document.getElementById('fairnessChart').getContext('2d');
+      const totalDays = daysInMonth();
+      const labels = state.staff.map(s => s.name);
+      const codes = ['A', 'M', 'N', 'M1', 'M2', 'N1', 'N2'];
+
+      const datasets = codes.map(code => ({
+        label: `${code} ${state.shifts[code].name}`,
+        data: state.staff.map(s => {
+          let cnt = 0;
+          for (let d = 1; d <= totalDays; d++) {
+            if (getCell(s.id, d).code === code) cnt++;
+          }
+          return cnt;
+        }),
+        backgroundColor: state.shifts[code].color,
+        borderRadius: 4
+      }));
+
+      if (fairnessChartInstance) {
+        fairnessChartInstance.destroy();
+      }
+      fairnessChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { boxWidth: 10, font: { size: 11 } }
+            }
+          },
+          scales: {
+            x: { stacked: true, grid: { display: false } },
+            y: { stacked: true, beginAtZero: true, ticks: { stepSize: 5 } }
+          }
+        }
+      });
+    }
+
+    function computeFlex8Stats(staff) {
+      const totalDays = daysInMonth();
+      let normalHours = 0;
+      let otHours = 0;
+      let offDays = 0;
+      let lreqDays = 0;
+      let yDays = 0;
+      let maxWeekNormal = 0;
+      let curWeekNormal = 0;
+      let curStreak = 0;
+      let maxStreakFound = 0;
+
+      for (let d = 1; d <= totalDays; d++) {
+        const code = getCell(staff.id, d).code;
+        if (isOffCode(code)) {
+          offDays++;
+          if (code === 'L!') lreqDays++;
+          if (code === 'Y') yDays++;
+          curStreak = 0;
+        } else {
+          curStreak++;
+          if (curStreak > maxStreakFound) maxStreakFound = curStreak;
+          const h = Number(state.shifts[code]?.hours || 0);
+          const norm = Math.min(8, h);
+          const ot = Math.max(0, h - 8);
+          normalHours += norm;
+          otHours += ot;
+          curWeekNormal += norm;
+        }
+        const dow = new Date(state.year, state.month - 1, d).getDay();
+        if (dow === 0 || d === totalDays) {
+          if (curWeekNormal > maxWeekNormal) maxWeekNormal = curWeekNormal;
+          curWeekNormal = 0;
+        }
+      }
+
+      // 8-week rolling sum across current month + previous month (if data exists)
+      const prevY = state.month === 1 ? state.year - 1 : state.year;
+      const prevM = state.month === 1 ? 12 : state.month - 1;
+      const prevMk = monthKey(prevY, prevM);
+      const prevMonthData = state.schedules[prevMk]?.[staff.id];
+      let hasPrevMonth = false;
+      let twoMonthNormal = normalHours;
+      let twoMonthOff = offDays;
+      if (prevMonthData) {
+        const prevDays = daysInMonth(prevY, prevM);
+        let counted = 0;
+        for (let d = prevDays; d >= Math.max(1, prevDays - 24); d--) {
+          const rec = prevMonthData[d];
+          if (!rec) continue;
+          counted++;
+          if (isOffCode(rec.code)) {
+            twoMonthOff++;
+          } else {
+            const h = Number(state.shifts[rec.code]?.hours || 0);
+            twoMonthNormal += Math.min(8, h);
+          }
+        }
+        if (counted > 0) hasPrevMonth = true;
+      }
+
+      const weekOver48 = maxWeekNormal > 48;
+      const streakOver6 = maxStreakFound > 6;
+      const flex8Over320 = hasPrevMonth && twoMonthNormal > 320;
+      const flex8OffShort = hasPrevMonth && twoMonthOff < 16;
+
+      return {
+        normalHours,
+        otHours,
+        offDays,
+        lreqDays,
+        yDays,
+        maxWeekNormal,
+        maxStreakFound,
+        hasPrevMonth,
+        twoMonthNormal,
+        twoMonthOff,
+        weekOver48,
+        streakOver6,
+        flex8Over320,
+        flex8OffShort,
+        ok: !weekOver48 && !streakOver6 && !flex8Over320 && !flex8OffShort
+      };
+    }
+
+    function renderFlex8Panel() {
+      const grid = document.getElementById('flex8SummaryGrid');
+      const badge = document.getElementById('flex8StatusBadge');
+      if (!grid || !badge) return;
+      const ftStaff = state.staff.filter(s => s.role === 'FT');
+      let issues = 0;
+
+      grid.innerHTML = ftStaff.map(s => {
+        const st = computeFlex8Stats(s);
+        if (!st.ok) issues++;
+        const cardCls = st.ok ? 'bg-slate-50 border-slate-200' : 'bg-rose-50 border-rose-300';
+        const pill = st.ok
+          ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">合規</span>`
+          : `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-600 text-white">超標</span>`;
+        const tags = [];
+        if (st.weekOver48) tags.push(`<span class="text-rose-700 font-semibold">單週 ${st.maxWeekNormal}H > 48H</span>`);
+        if (st.streakOver6) tags.push(`<span class="text-rose-700 font-semibold">連上 ${st.maxStreakFound} 天</span>`);
+        if (st.flex8Over320) tags.push(`<span class="text-rose-700 font-semibold">8週 ${st.twoMonthNormal}H > 320H</span>`);
+        if (st.flex8OffShort) tags.push(`<span class="text-rose-700 font-semibold">8週休 ${st.twoMonthOff} 天 < 16</span>`);
+
+        return `<div class="p-3 rounded-xl border ${cardCls} space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-800">${escapeHtml(s.name)}</span>
+            ${pill}
+          </div>
+          <div class="text-[11px] text-slate-600">正常 <strong>${st.normalHours}H</strong>｜加班 <strong class="${st.otHours > 0 ? 'text-amber-700' : ''}">${st.otHours}H</strong></div>
+          <div class="text-[11px] text-slate-600">單週最高 <strong class="${st.weekOver48 ? 'text-rose-700' : ''}">${st.maxWeekNormal}H</strong>｜月休 <strong>${st.offDays}</strong> 天${st.lreqDays || st.yDays ? ` (指${st.lreqDays}/特${st.yDays})` : ''}</div>
+          ${st.hasPrevMonth ? `<div class="text-[10px] text-slate-500">跨月8週累計：${st.twoMonthNormal}H / 休 ${st.twoMonthOff} 天</div>` : `<div class="text-[10px] text-slate-400">僅單月資料（下月自動跨月累計8週）</div>`}
+          ${tags.length ? `<div class="pt-1 flex flex-wrap gap-1 text-[10px]">${tags.join('、')}</div>` : ''}
+        </div>`;
+      }).join('');
+
+      if (issues === 0) {
+        badge.textContent = '全部合規';
+        badge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+      } else {
+        badge.textContent = `需注意 ${issues} 人`;
+        badge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-300';
+      }
+    }
+
+    function renderAll() {
+      document.getElementById('storeTitle').textContent = state.title;
+      document.getElementById('currentMonthLabel').textContent = `${state.year} 年 ${state.month} 月`;
+      document.getElementById('printTitle').textContent = `${state.year} 年 ${state.month} 月 ${state.title}`;
+      ensureMonthData();
+      const psel = document.getElementById('personalStaffSelect');
+      if (psel) {
+        const curVal = personalFilterId;
+        psel.innerHTML = `<option value="">顯示全部員工</option>` + state.staff.map(s =>
+          `<option value="${s.id}" ${curVal === s.id ? 'selected' : ''}>${escapeHtml(s.name)}（${s.role === 'FT' ? '正職' : '工讀'}）</option>`
+        ).join('');
+      }
+      renderLegends();
+      const analysis = analyzeSchedule();
+      renderTable(analysis);
+      renderKPIs(analysis);
+      renderFlex8Panel();
+      renderChart();
+      lucide.createIcons();
+    }
+
+    // --- Popover ---
+    function openShiftPopover(anchorEl, staffId, day) {
+      if (!isAdmin) {
+        showToast('目前為員工檢視模式，如需修改班表請先登入管理員', 'info');
+        return;
+      }
+      if (quickLReqMode) {
+        const cur = getCell(staffId, day);
+        const nextCode = cur.code === 'L!' ? 'OFF' : 'L!';
+        setCell(staffId, day, nextCode, false);
+        saveState();
+        renderAll();
+        showToast(nextCode === 'L!' ? '已標記指休 (L!)' : '已改回一般休假 (L)', 'info');
+        return;
+      }
+      const staff = state.staff.find(s => s.id === staffId);
+      if (!staff) return;
+      activePopoverCell = { staffId, day };
+      const cell = getCell(staffId, day);
+
+      const pop = document.getElementById('shiftPopover');
+      const dow = new Date(state.year, state.month - 1, day).getDay();
+      document.getElementById('popoverStaffName').textContent = `${staff.name}（${staff.role === 'FT' ? '正職' : '工讀'}）`;
+      document.getElementById('popoverDateLabel').textContent = `${state.year}/${state.month}/${day} (週${WEEKDAY_NAMES[dow]})`;
+
+      const allowed = staff.role === 'FT' ? ['A', 'M', 'N', 'OFF', 'L!', 'Y'] : ['M1', 'M2', 'N1', 'N2', 'OFF', 'L!', 'Y'];
+      const optBox = document.getElementById('popoverOptions');
+      optBox.innerHTML = allowed.map(code => {
+        const s = state.shifts[code];
+        const active = cell.code === code ? 'ring-2 ring-blue-500 ring-offset-1' : '';
+        return `<button data-pick="${code}" class="px-2 py-1.5 rounded-lg text-xs font-bold flex flex-col items-center justify-center ${s.badgeClass} ${active} hover:opacity-90 transition">
+          <span>${s.code} ${s.name}</span>
+          <span class="text-[9px] font-normal opacity-80">${s.time}</span>
+        </button>`;
+      }).join('');
+
+      optBox.querySelectorAll('button').forEach(b => {
+        b.addEventListener('click', () => {
+          const picked = b.dataset.pick;
+          // L! (指休) and Y (特休) are inherently protected from AI auto-schedule (no lock icon needed!)
+          const nextLocked = (picked === 'L!' || picked === 'Y') ? false : cell.locked;
+          setCell(staffId, day, picked, nextLocked);
+          saveState();
+          closePopover();
+          renderAll();
+          if (picked === 'L!') {
+            showToast('已設為指休 (L!)，AI 自動排班會自動保留', 'info');
+          } else if (picked === 'Y') {
+            showToast('已設為特休 (Y)，AI 自動排班會自動保留', 'info');
+          }
+        });
+      });
+
+      document.getElementById('popoverLockText').textContent = cell.locked ? '解除鎖定（允許 AI 排班）' : '鎖定此格（AI 不覆蓋）';
+
+      // Position safely inside viewport
+      pop.classList.remove('hidden');
+      const rect = anchorEl.getBoundingClientRect();
+      const popRect = pop.getBoundingClientRect();
+      let left = rect.left + rect.width / 2 - popRect.width / 2;
+      let top = rect.bottom + 8;
+      if (left < 8) left = 8;
+      if (left + popRect.width > window.innerWidth - 8) left = window.innerWidth - popRect.width - 8;
+      if (top + popRect.height > window.innerHeight - 8) top = rect.top - popRect.height - 8;
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+      lucide.createIcons();
+    }
+
+    function closePopover() {
+      document.getElementById('shiftPopover').classList.add('hidden');
+      activePopoverCell = null;
+    }
+
+    // --- Staff Management ---
+    function renderStaffModal() {
+      const box = document.getElementById('staffListContainer');
+      if (state.staff.length === 0) {
+        box.innerHTML = `<div class="p-6 text-center text-sm text-slate-400">尚未新增任何人員</div>`;
+        return;
+      }
+      box.innerHTML = state.staff.map(s => `
+        <div class="p-3 flex flex-wrap items-center justify-between gap-2 bg-white hover:bg-slate-50">
+          <div class="flex items-center gap-2.5">
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded ${s.role === 'FT' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'}">${s.role === 'FT' ? '正職' : '工讀'}</span>
+            <span class="text-sm font-semibold text-slate-800">${escapeHtml(s.name)}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <select data-pref-id="${s.id}" class="staff-pref-select text-xs border border-slate-300 rounded-lg px-2 py-1 bg-white">
+              ${Object.entries(PREF_LABELS).map(([k, v]) => `<option value="${k}" ${s.pref === k ? 'selected' : ''}>${v}</option>`).join('')}
+            </select>
+            <button data-del-id="${s.id}" class="staff-del-btn p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition" title="刪除">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      `).join('');
+
+      box.querySelectorAll('.staff-pref-select').forEach(sel => {
+        sel.addEventListener('change', () => {
+          const target = state.staff.find(x => x.id === sel.dataset.prefId);
+          if (target) {
+            target.pref = sel.value;
+            saveState();
+            renderAll();
+          }
+        });
+      });
+
+      box.querySelectorAll('.staff-del-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.delId;
+          const target = state.staff.find(x => x.id === id);
+          if (!target) return;
+          openConfirm('刪除人員', `確定要刪除「${target.name}」嗎？其排班紀錄也會一併移除。`, () => {
+            state.staff = state.staff.filter(x => x.id !== id);
+            Object.values(state.schedules).forEach(m => { delete m[id]; });
+            saveState();
+            renderStaffModal();
+            renderAll();
+            showToast(`已刪除 ${target.name}`, 'info');
+          });
+        });
+      });
+      lucide.createIcons();
+    }
+
+    // --- Settings Modal ---
+    function renderSettingsModal() {
+      const form = document.getElementById('shiftSettingsForm');
+      const order = ['A', 'M', 'N', 'M1', 'M2', 'N1', 'N2'];
+      form.innerHTML = order.map(k => {
+        const s = state.shifts[k];
+        return `<div class="grid grid-cols-12 items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="col-span-2 flex justify-center">
+            <span class="font-bold text-xs px-2 py-1 rounded ${s.badgeClass}">${s.code}</span>
+          </div>
+          <div class="col-span-3">
+            <input data-shift="${k}" data-field="name" value="${escapeHtml(s.name)}" class="w-full px-2 py-1 text-xs rounded border border-slate-300 bg-white" />
+          </div>
+          <div class="col-span-4">
+            <input data-shift="${k}" data-field="time" value="${escapeHtml(s.time)}" class="w-full px-2 py-1 text-xs rounded border border-slate-300 bg-white" placeholder="10:00–19:00" />
+          </div>
+          <div class="col-span-3 flex items-center gap-1">
+            <input data-shift="${k}" data-field="hours" type="number" step="0.5" min="0" max="16" value="${s.hours}" class="w-full px-2 py-1 text-xs rounded border border-slate-300 bg-white" />
+            <span class="text-[11px] text-slate-500">hr</span>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    // --- Export CSV ---
+    function exportCsv() {
+      const totalDays = daysInMonth();
+      const rows = [];
+      const header = ['員工姓名', '身分', ...Array.from({ length: totalDays }, (_, i) => `${state.month}/${i + 1}`), '上班天數', '休假天數', '總工時'];
+      rows.push(header);
+
+      state.staff.forEach(s => {
+        let work = 0, off = 0, hrs = 0;
+        const row = [s.name, s.role === 'FT' ? '正職' : '工讀'];
+        for (let d = 1; d <= totalDays; d++) {
+          const code = getCell(s.id, d).code;
+          const def = state.shifts[code] || state.shifts.OFF;
+          row.push(def.code);
+          if (isOffCode(code)) off++;
+          else {
+            work++;
+            hrs += Number(def.hours || 0);
+          }
+        }
+        row.push(work, off, hrs);
+        rows.push(row);
+      });
+
+      const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${state.title}_${state.year}-${String(state.month).padStart(2, '0')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('已匯出 CSV 班表檔案', 'success');
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    // --- Event Listeners ---
+    function bindEvents() {
+      document.getElementById('prevMonthBtn').addEventListener('click', () => {
+        state.month--;
+        if (state.month < 1) { state.month = 12; state.year--; }
+        closePopover();
+        saveState(true);
+        renderAll();
+      });
+
+      document.getElementById('nextMonthBtn').addEventListener('click', () => {
+        state.month++;
+        if (state.month > 12) { state.month = 1; state.year++; }
+        closePopover();
+        saveState(true);
+        renderAll();
+      });
+
+      // Filter tabs
+      document.querySelectorAll('.filter-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('.filter-tab').forEach(t => {
+            t.className = 'filter-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition';
+          });
+          tab.className = 'filter-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition';
+          state.filter = tab.dataset.filter;
+          renderAll();
+        });
+      });
+
+      // Popover close & lock
+      document.getElementById('closePopoverBtn').addEventListener('click', closePopover);
+      document.getElementById('popoverLockBtn').addEventListener('click', () => {
+        if (!activePopoverCell) return;
+        const { staffId, day } = activePopoverCell;
+        const cell = getCell(staffId, day);
+        setCell(staffId, day, cell.code, !cell.locked);
+        saveState();
+        closePopover();
+        renderAll();
+        showToast(cell.locked ? '已解除鎖定' : '已鎖定此格，AI 重排時會保留', 'info');
+      });
+
+      document.addEventListener('click', (e) => {
+        const pop = document.getElementById('shiftPopover');
+        if (!pop.classList.contains('hidden') && !pop.contains(e.target)) {
+          closePopover();
+        }
+      });
+
+      // AI Modal
+      const aiModal = document.getElementById('aiModal');
+      document.getElementById('aiScheduleBtn').addEventListener('click', () => {
+        document.getElementById('aiWeekdayMin').value = state.rules.weekdayMin ?? 3;
+        document.getElementById('aiWeekendMin').value = state.rules.weekendMin ?? 3;
+        document.getElementById('aiWeekendTarget').value = state.rules.weekendTarget ?? 4;
+        document.getElementById('aiTargetOff').value = state.rules.targetOff ?? 10;
+        document.getElementById('aiMaxStreak').value = state.rules.maxStreak ?? 6;
+        document.getElementById('aiAvoidNtoM').checked = state.rules.avoidNtoM !== false;
+        document.getElementById('aiKeepLocked').checked = state.rules.keepLocked !== false;
+        document.getElementById('aiFlex8Week').checked = state.rules.flex8Week !== false;
+        document.getElementById('aiWeekendPrefer4').checked = state.rules.weekendPrefer4 !== false;
+        aiModal.classList.remove('hidden');
+      });
+      document.getElementById('closeAiModalBtn').addEventListener('click', () => aiModal.classList.add('hidden'));
+      document.getElementById('cancelAiModalBtn').addEventListener('click', () => aiModal.classList.add('hidden'));
+      document.getElementById('runAiScheduleBtn').addEventListener('click', () => {
+        const newRules = {
+          weekdayMin: Number(document.getElementById('aiWeekdayMin').value) || 3,
+          weekendMin: Number(document.getElementById('aiWeekendMin').value) || 3,
+          weekendTarget: Number(document.getElementById('aiWeekendTarget').value) || 4,
+          targetOff: Number(document.getElementById('aiTargetOff').value) || 10,
+          maxStreak: Number(document.getElementById('aiMaxStreak').value) || 6,
+          avoidNtoM: document.getElementById('aiAvoidNtoM').checked,
+          keepLocked: document.getElementById('aiKeepLocked').checked,
+          weekendPrefer4: document.getElementById('aiWeekendPrefer4').checked,
+          flex8Week: document.getElementById('aiFlex8Week').checked
+        };
+        aiModal.classList.add('hidden');
+        runAutoSchedule(newRules, false);
+      });
+
+      // Staff Modal
+      const staffModal = document.getElementById('staffModal');
+      document.getElementById('openStaffBtn').addEventListener('click', () => {
+        renderStaffModal();
+        staffModal.classList.remove('hidden');
+      });
+      document.getElementById('closeStaffModalBtn').addEventListener('click', () => staffModal.classList.add('hidden'));
+      document.getElementById('doneStaffModalBtn').addEventListener('click', () => staffModal.classList.add('hidden'));
+      document.getElementById('addStaffBtn').addEventListener('click', () => {
+        const nameInput = document.getElementById('newStaffName');
+        const name = nameInput.value.trim();
+        if (!name) {
+          showToast('請輸入員工姓名或暱稱', 'warning');
+          return;
+        }
+        const role = document.getElementById('newStaffRole').value;
+        const pref = document.getElementById('newStaffPref').value;
+        const id = 'u_' + Date.now();
+        state.staff.push({ id, name, role, pref });
+        ensureMonthData();
+        nameInput.value = '';
+        saveState();
+        renderStaffModal();
+        renderAll();
+        showToast(`已新增 ${name}`, 'success');
+      });
+
+      // Settings Modal
+      const settingsModal = document.getElementById('settingsModal');
+      document.getElementById('openSettingsBtn').addEventListener('click', () => {
+        renderSettingsModal();
+        settingsModal.classList.remove('hidden');
+      });
+      document.getElementById('closeSettingsModalBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+      document.getElementById('cancelSettingsBtn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+      document.getElementById('saveSettingsBtn').addEventListener('click', () => {
+        document.querySelectorAll('#shiftSettingsForm input').forEach(inp => {
+          const code = inp.dataset.shift;
+          const field = inp.dataset.field;
+          state.shifts[code][field] = field === 'hours' ? Number(inp.value) || 0 : inp.value.trim();
+        });
+        saveState();
+        settingsModal.classList.add('hidden');
+        renderAll();
+        showToast('已更新班別時間與工時設定', 'success');
+      });
+
+      // Clear unlocked / Reset demo
+      document.getElementById('clearUnlockedBtn').addEventListener('click', () => {
+        openConfirm('清空未鎖定班別', '要把本月所有「未鎖定」的班別都清回休假嗎？（已鎖定的格子會保留）', () => {
+          const totalDays = daysInMonth();
+          state.staff.forEach(s => {
+            for (let d = 1; d <= totalDays; d++) {
+              const c = getCell(s.id, d);
+              if (!c.locked && !isProtectedLeave(c.code)) setCell(s.id, d, 'OFF', false);
+            }
+          });
+          saveState();
+          renderAll();
+          showToast('已清空未鎖定班別', 'info');
+        });
+      });
+
+      document.getElementById('resetDemoBtn').addEventListener('click', () => {
+        openConfirm('恢復預設範例', '這將重設人員、班別設定並重新以 AI 產生範例班表，確定繼續嗎？', () => {
+          state.staff = structuredClone(DEFAULT_STAFF);
+          state.shifts = structuredClone(DEFAULT_SHIFTS);
+          state.rules = { ...DEFAULT_RULES };
+          state.schedules = {};
+          runAutoSchedule(state.rules, true);
+          showToast('已恢復預設範例並重新排班', 'success');
+        });
+      });
+
+      // Confirm Modal buttons
+      document.getElementById('confirmCancelBtn').addEventListener('click', () => {
+        document.getElementById('confirmModal').classList.add('hidden');
+        confirmCallback = null;
+      });
+      document.getElementById('confirmOkBtn').addEventListener('click', () => {
+        document.getElementById('confirmModal').classList.add('hidden');
+        if (confirmCallback) confirmCallback();
+        confirmCallback = null;
+      });
+
+      // Quick L! (指休) mode toggle
+      document.getElementById('quickLReqToggleBtn').addEventListener('click', () => {
+        quickLReqMode = !quickLReqMode;
+        const btn = document.getElementById('quickLReqToggleBtn');
+        const txt = document.getElementById('quickLReqText');
+        if (quickLReqMode) {
+          btn.className = 'admin-only inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 border border-rose-800 text-white text-xs font-semibold shadow-sm transition';
+          txt.textContent = '快速指休：開（點格子變 L!）';
+          showToast('已開啟快速指休模式，點任一格子直接切換 L!', 'info');
+        } else {
+          btn.className = 'admin-only inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition';
+          txt.textContent = '快速指休：關';
+        }
+      });
+
+      // Personal staff filter
+      document.getElementById('personalStaffSelect').addEventListener('change', (e) => {
+        personalFilterId = e.target.value;
+        renderAll();
+      });
+
+      // Mode toggle & Admin login
+      const adminLoginModal = document.getElementById('adminLoginModal');
+      document.getElementById('modeToggleBtn').addEventListener('click', () => {
+        if (isAdmin) {
+          isAdmin = false;
+          quickLReqMode = false;
+          const qb = document.getElementById('quickLReqToggleBtn');
+          if (qb) { qb.className = 'admin-only hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition'; document.getElementById('quickLReqText').textContent = '快速指休：關'; }
+          try { sessionStorage.removeItem(ADMIN_SESSION_KEY); } catch (e) {}
+          closePopover();
+          updateRoleUI();
+          showToast('已切換回員工檢視模式', 'info');
+        } else {
+          document.getElementById('adminPinInput').value = '';
+          document.getElementById('adminLoginError').classList.add('hidden');
+          document.getElementById('adminDefaultHint').classList.toggle('hidden', (state.adminPin || '1234') !== '1234');
+          adminLoginModal.classList.remove('hidden');
+          setTimeout(() => document.getElementById('adminPinInput').focus(), 80);
+        }
+      });
+      document.getElementById('closeAdminLoginBtn').addEventListener('click', () => adminLoginModal.classList.add('hidden'));
+      document.getElementById('cancelAdminLoginBtn').addEventListener('click', () => adminLoginModal.classList.add('hidden'));
+      document.getElementById('adminLoginForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const entered = document.getElementById('adminPinInput').value.trim();
+        const correct = String(state.adminPin || '1234');
+        if (entered === correct) {
+          isAdmin = true;
+          try { sessionStorage.setItem(ADMIN_SESSION_KEY, '1'); } catch (err) {}
+          adminLoginModal.classList.add('hidden');
+          updateRoleUI();
+          showToast('已登入管理員模式，現在可以編輯並同步班表', 'success');
+        } else {
+          document.getElementById('adminLoginError').classList.remove('hidden');
+        }
+      });
+
+      // Cloud Settings Modal
+      const cloudModal = document.getElementById('cloudModal');
+      const openCloud = () => {
+        const cfg = getActiveFirebaseConfig();
+        document.getElementById('firebaseConfigInput').value = cfg ? JSON.stringify(cfg, null, 2) : '';
+        document.getElementById('cloudPathInput').value = getActiveCloudPath();
+        document.getElementById('adminPinChangeSection').classList.toggle('hidden', !isAdmin);
+        document.getElementById('pushCloudNowBtn').classList.toggle('hidden', !(isCloudConnected && isAdmin));
+        cloudModal.classList.remove('hidden');
+        lucide.createIcons();
+      };
+      document.getElementById('openCloudBtn').addEventListener('click', openCloud);
+      document.getElementById('cloudStatusBadge').addEventListener('click', openCloud);
+      document.getElementById('closeCloudModalBtn').addEventListener('click', () => cloudModal.classList.add('hidden'));
+      document.getElementById('doneCloudModalBtn').addEventListener('click', () => cloudModal.classList.add('hidden'));
+
+      document.getElementById('connectCloudBtn').addEventListener('click', () => {
+        const raw = document.getElementById('firebaseConfigInput').value.trim();
+        const pathName = document.getElementById('cloudPathInput').value.trim() || DEFAULT_CLOUD_PATH;
+        if (!raw) {
+          showToast('請先貼上 Firebase 設定 JSON', 'warning');
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          if (!parsed.apiKey || !parsed.databaseURL) {
+            showToast('設定缺少 apiKey 或 databaseURL', 'error');
+            return;
+          }
+          try {
+            localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(parsed));
+            localStorage.setItem(CLOUD_PATH_KEY, pathName);
+          } catch (e) {}
+          initFirebaseSync(parsed, pathName, true);
+          showToast('正在連線 Firebase 即時雲端...', 'info');
+        } catch (err) {
+          showToast('JSON 格式不正確，請確認引號與括號', 'error');
+        }
+      });
+
+      document.getElementById('pushCloudNowBtn').addEventListener('click', () => {
+        if (!isAdmin || !isCloudConnected || !firebaseRef) return;
+        openConfirm('覆蓋雲端班表', '確定要將目前畫面的班表強制上傳覆蓋雲端嗎？所有連線中的裝置都會立即更新。', () => {
+          saveState(false);
+          showToast('已強制上傳至雲端並即時同步', 'success');
+        });
+      });
+
+      document.getElementById('disconnectCloudBtn').addEventListener('click', () => {
+        if (firebaseRef) firebaseRef.off();
+        firebaseRef = null;
+        isCloudConnected = false;
+        try {
+          localStorage.removeItem(CLOUD_CONFIG_KEY);
+        } catch (e) {}
+        updateCloudUI('local');
+        showToast('已中斷雲端連線，回到本機模式', 'info');
+      });
+
+      document.getElementById('saveAdminPinBtn').addEventListener('click', () => {
+        const newPin = document.getElementById('newAdminPinInput').value.trim();
+        if (newPin.length < 4) {
+          showToast('新密碼至少需要 4 個字元', 'warning');
+          return;
+        }
+        state.adminPin = newPin;
+        saveState(false);
+        document.getElementById('newAdminPinInput').value = '';
+        showToast('管理員密碼已更新並同步', 'success');
+      });
+
+      // Export & Print
+      document.getElementById('exportCsvBtn').addEventListener('click', exportCsv);
+      document.getElementById('printBtn').addEventListener('click', () => window.print());
+    }
+
+    // --- Init ---
+    window.addEventListener('DOMContentLoaded', () => {
+      const hadSaved = loadState();
+      try {
+        isAdmin = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+      } catch (e) { isAdmin = false; }
+      bindEvents();
+      updateRoleUI();
+      if (!hadSaved || !state.schedules[monthKey()]) {
+        // Generate an initial friendly auto-schedule so the table isn't empty on first load
+        runAutoSchedule(state.rules, true);
+      } else {
+        renderAll();
+      }
+      const cfg = getActiveFirebaseConfig();
+      if (cfg) {
+        initFirebaseSync(cfg, getActiveCloudPath(), false);
+      } else {
+        updateCloudUI('local');
+      }
+    });
+  </script>
+</body>
+</html>
